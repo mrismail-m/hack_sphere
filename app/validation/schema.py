@@ -32,6 +32,18 @@ FACT_KEYS: list[str] = [
     "route.allowed_vehicles",
     "road.closed",
     "medicine.cold_chain",
+    "operation_start",
+    "operation_days",
+    "women_children_ratio",
+    "bedding_kit_cost",
+    "medicine_pack_cost",
+    "camp_open",
+    "camp_close",
+    "shift_hours",
+    "volunteers_per_shift",
+    "doctor_cutoff",
+    "doctor_max_hours",
+    "vehicle.load",
 ]
 
 RANGE_LIMITS: dict[str, tuple[float, float]] = {
@@ -66,7 +78,7 @@ def sanitize_input(text: str) -> str:
 
     text = unicodedata.normalize("NFKC", text)
     text = re.sub(r"[\u200b-\u200f\u202a-\u202e\ufeff]", "", text)
-    return " ".join(text.split())
+    return "\n".join(" ".join(line.split()) for line in text.splitlines())
 
 
 class Fact(BaseModel):
@@ -76,6 +88,7 @@ class Fact(BaseModel):
     subject: str
     value: Any
     unit: str | None = None
+    release_date: str | None = None
 
     @field_validator("key")
     @classmethod
@@ -153,6 +166,8 @@ class Camp:
     capacity: int
     allocated: int = 0
     vehicle_accessible: bool = True
+    road: str | None = None
+    allowed_vehicles: list[str] | None = None
     women_and_children: int = 0
 
     @property
@@ -167,7 +182,7 @@ class Fund:
     name: str
     pool: str
     amount: int
-    release_date: datetime
+    release_date: datetime | None
     released: int = 0
     spent: int = 0
 

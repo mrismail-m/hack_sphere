@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.core.constraints import Constraint
-from app.llm.client import CallBudget, LLMProvider, call_with_retry
+from app.llm.client import CallBudget, CallObserver, LLMProvider, call_with_retry
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +65,7 @@ def try_map(
     uc: UnmappedConstraint,
     provider: LLMProvider,
     budget: CallBudget,
+    observe: CallObserver | None = None,
 ) -> Constraint | None:
     """Attempt to map one unmapped constraint; return None if budget is exhausted."""
     if budget.remaining_calls == 0:
@@ -73,7 +74,7 @@ def try_map(
 
     prompt = MAPPING_PROMPT.format(area=uc.area, text=uc.text)
     try:
-        result = call_with_retry(provider, prompt, CONSTRAINT_SCHEMA, budget, max_retries=0)
+        result = call_with_retry(provider, prompt, CONSTRAINT_SCHEMA, budget, max_retries=0, observe=observe)
         return Constraint(
             type=result["type"],
             subject=result["subject"],

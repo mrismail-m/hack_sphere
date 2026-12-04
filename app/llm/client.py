@@ -6,10 +6,12 @@ import json
 import os
 import threading
 import time
-import warnings
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from collections.abc import Callable
 from typing import Any
+
+import httpx
 
 from dotenv import load_dotenv
 
@@ -113,7 +115,7 @@ class OpenAIProvider(LLMProvider):
         self.model = model
         self._keys = parse_api_keys(api_key) if isinstance(api_key, str) else list(api_key)
         self._clients = [
-            OpenAI(api_key=k, base_url=base_url) if base_url else OpenAI(api_key=k)
+            OpenAI(api_key=k, base_url=base_url, max_retries=0) if base_url else OpenAI(api_key=k, max_retries=0)
             for k in self._keys
         ]
         self._lock = threading.Lock()
@@ -129,7 +131,7 @@ class OpenAIProvider(LLMProvider):
     def call(self, prompt: str, schema: dict[str, Any], timeout: float = 30.0) -> dict[str, Any]:
         self._last_usage = None
         last_exc: Exception | None = None
-        for _ in range(len(self._clients)):
+        for _ in range(1):
             client = self._next_client()
             try:
                 response = client.chat.completions.create(
@@ -170,7 +172,7 @@ class AnthropicProvider(LLMProvider):
 
         self.model = model
         self._keys = parse_api_keys(api_key) if isinstance(api_key, str) else list(api_key)
-        self._clients = [Anthropic(api_key=k) for k in self._keys]
+        self._clients = [Anthropic(api_key=k, max_retries=0) for k in self._keys]
         self._lock = threading.Lock()
         self._key_idx = 0
         self._last_usage: TokenUsage | None = None
@@ -184,7 +186,7 @@ class AnthropicProvider(LLMProvider):
     def call(self, prompt: str, schema: dict[str, Any], timeout: float = 30.0) -> dict[str, Any]:
         self._last_usage = None
         last_exc: Exception | None = None
-        for _ in range(len(self._clients)):
+        for _ in range(1):
             client = self._next_client()
             try:
                 response = client.messages.create(
@@ -218,61 +220,53 @@ class AnthropicProvider(LLMProvider):
 
 
 class GoogleProvider(LLMProvider):
-    """Google Gemini API provider with round-robin rotation across comma-separated keys."""
+    """Gemini API provider. Each call makes one request with the next configured key."""
 
     def __init__(self, model: str, api_key: str | list[str]) -> None:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", FutureWarning)
-            import google.generativeai as genai
-
-        self.model = model
+        self.model = model.removeprefix("models/")
         self._keys = parse_api_keys(api_key) if isinstance(api_key, str) else list(api_key)
-        self._genai = genai
         self._lock = threading.Lock()
         self._key_idx = 0
         self._last_usage: TokenUsage | None = None
-
-    def _next_key(self) -> str:
-        with self._lock:
-            key = self._keys[self._key_idx % len(self._keys)]
-            self._key_idx += 1
-            return key
+        self.last_output = ""
 
     def call(self, prompt: str, schema: dict[str, Any], timeout: float = 30.0) -> dict[str, Any]:
         self._last_usage = None
-        last_exc: Exception | None = None
-        for _ in range(len(self._keys)):
-            key = self._next_key()
-            try:
-                with self._lock:
-                    self._genai.configure(api_key=key)
-                    gen_model = self._genai.GenerativeModel(self.model)
-                response = gen_model.generate_content(
-                    prompt,
-                    generation_config={"response_mime_type": "application/json"},
-                    request_options={"timeout": timeout},
-                )
-                meta = getattr(response, "usage_metadata", None)
-                if meta:
-                    in_tok = int(getattr(meta, "prompt_token_count", 0))
-                    out_tok = int(getattr(meta, "candidates_token_count", 0))
-                    tot_tok = int(getattr(meta, "total_token_count", in_tok + out_tok))
-                    self._last_usage = TokenUsage(input=in_tok, output=out_tok, total=tot_tok)
-                return json.loads(response.text or "{}")
-            except json.JSONDecodeError as exc:
-                raise ValueError(f"Invalid JSON from LLM: {exc}") from exc
-            except Exception as exc:
-                last_exc = exc
-                msg = str(exc).lower()
-                if "429" in msg or "resource_exhausted" in msg or "quota" in msg or "rate" in msg:
-                    continue
-                if "timeout" in msg or "deadline" in msg:
-                    raise TimeoutError(f"LLM call timed out after {timeout}s") from exc
-                raise APIError(str(exc)) from exc
-        raise APIError(str(last_exc or "All Google API keys exhausted"))
+        self.last_output = ""
+        with self._lock:
+            key = self._keys[self._key_idx % len(self._keys)]
+            self._key_idx += 1
+        endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent"
+        try:
+            response = httpx.post(
+                endpoint, headers={"x-goog-api-key": key}, timeout=timeout,
+                json={"contents": [{"parts": [{"text": prompt}]}],
+                      "generationConfig": {"responseMimeType": "application/json", "temperature": 0}},
+            )
+        except httpx.TimeoutException:
+            raise TimeoutError("Gemini request timed out") from None
+        except httpx.HTTPError:
+            raise APIError("Gemini request failed to connect") from None
+        data = response.json()
+        meta = data.get("usageMetadata", {})
+        usage = [meta.get(name) for name in ("promptTokenCount", "candidatesTokenCount", "totalTokenCount")]
+        if all(isinstance(count, int) for count in usage):
+            self._last_usage = TokenUsage(*usage)
+        if response.is_error:
+            status = data.get("error", {}).get("status", "UNKNOWN")
+            raise APIError(f"Gemini HTTP {response.status_code} ({status})")
+        candidates = data.get("candidates", [])
+        if not candidates:
+            raise APIError("Gemini returned no candidate")
+        parts = candidates[0].get("content", {}).get("parts", [])
+        self.last_output = "".join(part.get("text", "") for part in parts if not part.get("thought"))
+        return json.loads(self.last_output)
 
     def usage(self) -> TokenUsage | None:
         return self._last_usage
+
+
+CallObserver = Callable[[str, str, TokenUsage | None, float], None]
 
 
 def create_provider(
@@ -314,32 +308,34 @@ def call_with_retry(
     schema: dict[str, Any],
     budget: CallBudget,
     max_retries: int = 1,
+    observe: CallObserver | None = None,
 ) -> dict[str, Any]:
-    """Invoke LLMProvider with retry-on-error and CallBudget tracking."""
-    budget.check_or_raise()
-
-    start = time.time()
-    attempts = 0
-    current_prompt = prompt
-
-    while attempts <= max_retries:
+    """Count and trace each attempted request, including a key failover."""
+    for attempt in range(max_retries + 1):
+        budget.check_or_raise()
+        started = time.monotonic()
+        output = ""
         try:
-            result = provider.call(current_prompt, schema, timeout=30.0)
+            result = provider.call(prompt, schema, timeout=min(30.0, budget.max_duration - budget.elapsed))
+            output = getattr(provider, "last_output", "") or json.dumps(result, ensure_ascii=False)
             validate_llm_response(result)
-
-            budget.calls += 1
-            budget.elapsed += time.time() - start
+            return result
+        except (APIError, TimeoutError, ValueError) as error:
+            output = output or getattr(provider, "last_output", "")
+            if isinstance(provider, GoogleProvider) and isinstance(error, APIError):
+                output = output or str(error)
+            if not output:
+                output = type(error).__name__
+            if attempt == max_retries or budget.remaining_calls <= 1:
+                raise
+        finally:
+            elapsed = time.monotonic() - started
             usage = provider.usage()
+            budget.calls += 1
+            budget.elapsed += elapsed
             if usage is not None:
                 budget.tokens_in += usage.input
                 budget.tokens_out += usage.output
-            return result
-        except (TimeoutError, ValueError, APIError) as exc:
-            attempts += 1
-            if attempts <= max_retries:
-                current_prompt = f"{prompt}\n\n[Previous attempt failed: {exc}. Please try again.]"
-            else:
-                budget.calls += attempts
-                budget.elapsed += time.time() - start
-                raise
-    raise APIError("Unreachable retry loop exit")
+            if observe is not None:
+                observe(prompt, output, usage, elapsed)
+    raise APIError("No model result")

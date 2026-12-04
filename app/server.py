@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from app.core.state import EventLog, State, resume_from_crash
+from app.llm.client import LLMProvider, create_provider
 from app.tracer import AuditLogger, Tracer, export_plan_and_trace
 from app.validation.authority import RoleRegistry
 from app.validation.schema import PlanOutput, SecurityError
@@ -91,7 +92,7 @@ app = FastAPI(title="Flood Relief Planning System")
 manager = ConnectionManager()
 state_lock = asyncio.Lock()
 
-_public_dir = Path("public")
+_public_dir = Path(__file__).resolve().parents[1] / "public"
 if _public_dir.exists():
     app.mount("/static", StaticFiles(directory=str(_public_dir)), name="static")
 
@@ -104,6 +105,7 @@ class ServerContext:
         self.event_log: EventLog = EventLog(Path("state.json"))
         self.role_registry: RoleRegistry = RoleRegistry(Path("roles.json"))
         self.tracer: Tracer = Tracer()
+        self.provider: LLMProvider | None = None
         self.audit_logger: AuditLogger = AuditLogger(Path("output"))
         self.update_counter: int = 0
         self.latest_plan: PlanOutput = PlanOutput(
@@ -113,6 +115,11 @@ class ServerContext:
             blockers=self.state.blockers,
             timestamp=datetime.now(timezone.utc),
         )
+
+    def get_provider(self) -> LLMProvider:
+        if self.provider is None:
+            self.provider = create_provider()
+        return self.provider
 
 
 ctx = ServerContext()
@@ -159,7 +166,7 @@ async def post_update(payload: UpdateRequest, request: Request) -> dict[str, Any
                 run_update,
                 payload.message,
                 ctx.state,
-                None,
+                ctx.get_provider(),
                 ctx.tracer,
                 ctx.event_log,
                 ctx.role_registry,
@@ -215,7 +222,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                     run_update,
                     raw_msg,
                     ctx.state,
-                    None,
+                    ctx.get_provider(),
                     ctx.tracer,
                     ctx.event_log,
                     ctx.role_registry,

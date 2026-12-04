@@ -17,12 +17,14 @@ DEPENDENCIES: dict[str, set[str]] = {
         "fund_pool:transport",
     },
     "medical": {
+        "doctor_hours",
         "family_count",
         "vehicle",
         "road",
         "fund_pool:medical",
     },
     "shelter": {
+        "shelter_details",
         "family_count",
         "camp_capacity",
     },
@@ -34,6 +36,7 @@ DEPENDENCIES: dict[str, set[str]] = {
         "fund_pool:*",
     },
     "shifts": {
+        "doctor_hours",
         "volunteer_count",
         "hours",
     },
@@ -44,6 +47,8 @@ ALL_FACT_KEYS: frozenset[str] = frozenset().union(*DEPENDENCIES.values())
 
 def get_affected_areas(changed_facts: set[str]) -> list[str]:
     """Return sorted list of areas affected by changed_facts via DFS with cycle detection."""
+    if "operation" in changed_facts:
+        return sorted(AREA_NAMES)
     visited: set[str] = set()
     stack: list[str] = []
 

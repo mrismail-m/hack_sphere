@@ -1,9 +1,17 @@
 """Route and payload planning for funded food and cold-chain shipments."""
 
 from math import ceil
+import re
 
 from .base import BaseSolver, named, operation_days, pool_for, prior_result, read, released, result
 from .shelter import camp_assignments
+
+
+def vehicle_labels(*names):
+    labels = {name.strip().casefold() for name in names}
+    for name in names:
+        labels.update(re.findall(r"\b(?:truck|pickup|van)\b", name.casefold()))
+    return labels
 
 
 def allowed_vehicles(state, camp):
@@ -16,10 +24,11 @@ def allowed_vehicles(state, camp):
         return []
     if allowed is None and not read(destination, "vehicle_accessible", True):
         return []
+    allowed_types = vehicle_labels(*allowed) if allowed else set()
     return [
         (name, vehicle) for name, vehicle in sorted(named(state, "vehicles").items())
         if read(vehicle, "payload_capacity", 0) > 0
-        and (not allowed or name in allowed or read(vehicle, "type") in allowed)
+        and (not allowed_types or allowed_types & vehicle_labels(name, read(vehicle, "type", "")))
     ]
 
 

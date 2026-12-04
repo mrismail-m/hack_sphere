@@ -74,6 +74,12 @@ class Tracer:
         self._entries.append(entry)
         return entry
 
+    def recorder(self, model: str, area: str, run_id: str):
+        """Return the callback for one area and one run."""
+        def record(prompt, output, usage, elapsed):
+            self.record_call(None, model, area, usage, prompt, output, run_id, elapsed * 1000)
+        return record
+
     def export(self) -> list[dict[str, Any]]:
         """Return a copy of all trace entries."""
         return list(self._entries)

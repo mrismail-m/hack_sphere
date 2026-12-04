@@ -108,13 +108,25 @@ class State:
     """Projected operational state for all six relief areas."""
 
     family_count: int = 0
-    people_per_family: float = 5.0
+    people_per_family: float = 0.0
     ration_kg_day: float = 0.0
     ration_rate: float = 0.0
     food_cost: int = 0
     volunteers: int = 0
-    volunteer_max_hours: float = 8.0
-    doctor_max_hour: float = 18.0
+    volunteer_max_hours: float | None = None
+    operation_start: str | None = None
+    women_children_ratio: float | None = None
+    bedding_kit_cost: float | None = None
+    medicine_pack_cost: float | None = None
+    camp_open: float | None = None
+    camp_close: float | None = None
+    shift_hours: float | None = None
+    volunteers_per_shift: int = 0
+    doctor_cutoff: float | None = None
+    doctor_max_hours: float | None = None
+    latest_message_date: str | None = None
+    last_message_id: int = 0
+    ration_rates: list[dict[str, Any]] = field(default_factory=list)
     operation_days: int = 5
     camps: dict[str, Camp] = field(default_factory=dict)
     funds: dict[str, Fund] = field(default_factory=dict)

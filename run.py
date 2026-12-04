@@ -17,14 +17,16 @@ from app.core.dependency_graph import check_cycles, get_affected_areas
 from app.core.state import Event, EventLog, State, resume_from_crash
 from app.llm.client import CallBudget, LLMProvider, call_with_retry, create_provider
 from app.llm.mapper import UnmappedConstraint, try_map
-from app.llm.reader import coverage_check, create_reading_prompt, parse_reader_output
+from app.llm.reader import create_reading_prompt, parse_reader_output
+from app.solvers.transport import vehicle_labels
 from app.tracer import AuditLogger, Tracer, export_plan_and_trace
 from app.validation.authority import RoleRegistry, check_authority
-from app.validation.conflict import check_staleness, handle_supersession, parse_date
+from app.validation.conflict import check_staleness, parse_date
 from app.validation.feasibility import check_feasibility
 from app.validation.schema import (
     AreaResult,
     Camp,
+    ConstraintSchema,
     Fact,
     Fund,
     Message,
@@ -72,9 +74,10 @@ def _apply_fact_to_state(state: State, fact: Fact, msg: Message) -> str | None:
     val = fact.value
 
     if key == "family_count":
-        new_count = int(val)
-        # Apply "higher count" safety rule when two counts exist
-        state.family_count = max(state.family_count, new_count)
+        policies = (*state.constraints, *msg.constraints)
+        higher = any(c.type == "priority" and c.subject == "family_count" and c.value == "higher"
+                     for c in policies)
+        state.family_count = max(state.family_count, int(val)) if higher else int(val)
         return "family_count"
     if key == "people_per_family":
         state.people_per_family = float(val)
@@ -83,37 +86,53 @@ def _apply_fact_to_state(state: State, fact: Fact, msg: Message) -> str | None:
         state.ration_kg_day = float(val)
         return "ration_rate"
     if key == "rate":
-        state.ration_rate = float(val)
+        if msg.effective_from:
+            effective = parse_date(msg.effective_from).date().isoformat()
+            state.ration_rates.append({"effective_from": effective, "value": float(val)})
+        else:
+            state.ration_rate = float(val)
         return "ration_rate"
     if key == "camp_capacity":
-        camp = state.camps.get(fact.subject)
-        if camp is None:
-            state.camps[fact.subject] = Camp(name=fact.subject, capacity=int(val))
-        else:
-            camp.capacity = int(val)
+        camp = state.camps.setdefault(fact.subject, Camp(name=fact.subject, capacity=int(val)))
+        camp.capacity = int(val)
         return "camp_capacity"
     if key == "fund":
-        pool = fact.subject.lower()
-        rel_date = parse_date(msg.date) if msg.date else datetime.now(timezone.utc)
-        state.funds[pool] = Fund(
-            name=fact.subject,
-            pool=pool,
-            amount=int(val),
-            release_date=rel_date,
-            released=int(val),
+        pool = fact.subject.strip().lower()
+        release = val.get("release_date") if isinstance(val, dict) else None
+        when = parse_date(release) if release else None
+        amount = int(val["amount"] if isinstance(val, dict) else val)
+        tranche = (msg.sender.casefold(), pool, when)
+        state.funds[repr(tranche)] = Fund(
+            name=msg.sender, pool=pool, amount=amount, release_date=when,
+            released=amount if when is None else 0,
         )
         return f"fund_pool:{pool}"
     if key == "vehicle":
-        cap = int(val) if isinstance(val, (int, float)) else 1000
+        fields = val if isinstance(val, dict) else {"payload_capacity": val}
         state.vehicles[fact.subject] = Vehicle(
-            name=fact.subject,
-            type=fact.subject.lower(),
-            payload_capacity=cap,
-            cost_per_trip=0,
+            name=fact.subject, type=fields.get("type", fact.subject).lower(),
+            payload_capacity=int(fields["payload_capacity"]),
+            cost_per_trip=int(fields.get("cost_per_trip", 0)),
+            has_cold_box=bool(fields.get("has_cold_box")), has_generator=bool(fields.get("has_generator")),
         )
         return "vehicle"
+    if key == "vehicle.load":
+        match = [vehicle for vehicle in state.vehicles.values()
+                 if vehicle_labels(fact.subject) & vehicle_labels(vehicle.name, vehicle.type)]
+        if not match:
+            raise ValueError(f"Payload check: unknown vehicle type {fact.subject}")
+        capacity = max(vehicle.payload_capacity for vehicle in match)
+        if float(val) > capacity:
+            raise ValueError(f"Vehicle {fact.subject} exceeds payload capacity: {val} kg > {capacity} kg")
+        return None
     if key == "road.closed":
         state.roads[fact.subject] = Road(name=fact.subject, closed=bool(val))
+        return "road"
+    if key == "route.allowed_vehicles":
+        camp = state.camps.get(fact.subject)
+        if camp is not None:
+            camp.allowed_vehicles = [name.lower() for name in val]
+            camp.vehicle_accessible = "truck" in camp.allowed_vehicles
         return "road"
     if key == "volunteer_count":
         state.volunteers = int(val)
@@ -121,6 +140,17 @@ def _apply_fact_to_state(state: State, fact: Fact, msg: Message) -> str | None:
     if key == "hours":
         state.volunteer_max_hours = float(val)
         return "hours"
+
+    field_dependencies = {
+        "operation_start": "operation", "operation_days": "operation",
+        "women_children_ratio": "shelter_details", "bedding_kit_cost": "shelter_details",
+        "medicine_pack_cost": "doctor_hours", "doctor_cutoff": "doctor_hours", "doctor_max_hours": "doctor_hours",
+        "camp_open": "hours", "camp_close": "hours", "shift_hours": "hours", "volunteers_per_shift": "hours",
+    }
+    if key in field_dependencies:
+        value = parse_date(val).date().isoformat() if key == "operation_start" else val
+        setattr(state, key, value)
+        return field_dependencies[key]
     return None
 
 
@@ -137,9 +167,8 @@ def validate_and_commit(
     changed_facts: set[str] = set()
     rejections: list[dict[str, Any]] = []
 
-    active_messages = handle_supersession(messages)
-
-    for msg in active_messages:
+    for msg in messages:
+        candidate.last_message_id = max(candidate.last_message_id, msg.id)
         # Stage 2: Relevance
         if msg.kind == "irrelevant":
             rej = {"msg_id": msg.id, "rule": "relevance", "reason": "Message classified as irrelevant"}
@@ -186,6 +215,8 @@ def validate_and_commit(
         stale_rejected = False
         for fact in msg.facts:
             fact_id = f"{fact.key}:{fact.subject}"
+            if fact.key == "fund" and isinstance(fact.value, dict):
+                fact_id += str((msg.sender, fact.value.get("release_date")))
             prev = candidate.fact_history.get(fact_id)
             if prev is not None:
                 is_stale, stale_reason = check_staleness(fact, msg, prev["fact"], prev["msg"])
@@ -207,7 +238,18 @@ def validate_and_commit(
                     stale_rejected = True
                     break
 
-            dep_key = _apply_fact_to_state(candidate, fact, msg)
+            try:
+                dep_key = _apply_fact_to_state(candidate, fact, msg)
+            except (KeyError, TypeError, ValueError) as error:
+                rej = {"msg_id": msg.id, "rule": "feasibility", "reason": str(error)}
+                state.rejections.append(rej)
+                state.last_message_id = candidate.last_message_id
+                event_log.append(Event(seq=event_log.next_seq(), timestamp=datetime.now(timezone.utc),
+                                       msg_id=msg.id, type="revert", area=None, data=rej, rule_id="feasibility"))
+                return state, [], rejections + [rej]
+            sources = candidate.provenance.setdefault(fact.key, [])
+            if msg.id not in sources:
+                sources.append(msg.id)
             if dep_key:
                 changed_facts.add(dep_key)
             candidate.fact_history[fact_id] = {"fact": fact, "msg": msg}
@@ -225,6 +267,10 @@ def validate_and_commit(
                     source_msg_id=msg.id,
                 )
             )
+
+        if msg.date:
+            recorded = parse_date(msg.date).date().isoformat()
+            candidate.latest_message_date = max(candidate.latest_message_date or recorded, recorded)
 
         for area in msg.affected_areas:
             candidate.provenance.setdefault(area, [])
@@ -250,7 +296,7 @@ def validate_and_commit(
         return state, [], rejections + [rej]
 
     # Commit applied facts
-    affected_areas = get_affected_areas(changed_facts) if changed_facts else sorted(AREA_NAMES)
+    affected_areas = get_affected_areas(changed_facts)
     event_log.append(
         Event(
             seq=event_log.next_seq(),
@@ -270,6 +316,7 @@ def run_full(
     provider: LLMProvider | None = None,
     state_path: Path = Path("state.json"),
     output_dir: Path = Path("output"),
+    tracer: Tracer | None = None,
 ) -> tuple[PlanOutput, State]:
     """Execute full-run pipeline from a .txt message pack."""
     check_cycles()
@@ -289,40 +336,14 @@ def run_full(
     sanitized = sanitize_input(raw_text)
     llm = provider or create_provider()
     budget = CallBudget(max_calls=2, max_duration=120.0)
-    tracer = Tracer()
+    tracer = tracer or Tracer()
     audit_logger = AuditLogger(output_dir=output_dir)
     role_registry = RoleRegistry(Path("roles.json"))
     event_log = EventLog(state_path)
 
     prompt = create_reading_prompt(sanitized)
-    t0 = time.time()
-    raw_output = call_with_retry(llm, prompt, {}, budget, max_retries=1)
-    tracer.record_call(
-        seq=tracer.next_seq(),
-        model=getattr(llm, "model", "unknown"),
-        area="reading",
-        usage=llm.usage(),
-        input_text=sanitized[:500],
-        output_text=json.dumps(raw_output)[:500],
-        run_id="initial",
-        duration_ms=(time.time() - t0) * 1000.0,
-    )
-
-    ok, missing = coverage_check(sanitized, raw_output)
-    if not ok and budget.remaining_calls > 0:
-        retry_prompt = f"{prompt}\n\nMissing numbers in previous extraction: {missing}"
-        t1 = time.time()
-        raw_output = call_with_retry(llm, retry_prompt, {}, budget, max_retries=0)
-        tracer.record_call(
-            seq=tracer.next_seq(),
-            model=getattr(llm, "model", "unknown"),
-            area="reading",
-            usage=llm.usage(),
-            input_text=f"coverage_retry:{missing}",
-            output_text=json.dumps(raw_output)[:500],
-            run_id="initial",
-            duration_ms=(time.time() - t1) * 1000.0,
-        )
+    observe = tracer.recorder(getattr(llm, "model", "unknown"), "reading", "initial")
+    raw_output = call_with_retry(llm, prompt, {}, budget, max_retries=1, observe=observe)
 
     reader_out = parse_reader_output(raw_output)
     if all(m.kind == "irrelevant" for m in reader_out.messages):
@@ -344,7 +365,7 @@ def run_full(
         role_registry,
         audit_logger=audit_logger,
     )
-    areas_to_solve = affected_areas or sorted(AREA_NAMES)
+    areas_to_solve = sorted(AREA_NAMES)
     area_results = asyncio.run(_execute_solvers(areas_to_solve, state, state.constraints))
     state.area_results = area_results
 
@@ -372,6 +393,7 @@ def run_update(
     previous_areas: dict[str, AreaResult] | None = None,
 ) -> tuple[PlanOutput, State]:
     """Process a single live update message within <= 5 LLM calls and < 1 minute."""
+    started = time.monotonic()
     sanitized = sanitize_input(message_text)
     llm = provider or create_provider()
     budget = CallBudget(max_calls=5, max_duration=50.0)
@@ -380,31 +402,25 @@ def run_update(
     active_roles = role_registry or RoleRegistry(Path("roles.json"))
     audit_logger = AuditLogger(output_dir=output_dir)
 
-    prompt = create_reading_prompt(sanitized)
-    t0 = time.time()
-    raw_output = call_with_retry(llm, prompt, {}, budget, max_retries=1)
-    active_tracer.record_call(
-        seq=active_tracer.next_seq(),
-        model=getattr(llm, "model", "unknown"),
-        area="reading",
-        usage=llm.usage(),
-        input_text=sanitized[:500],
-        output_text=json.dumps(raw_output)[:500],
-        run_id=update_id,
-        duration_ms=(time.time() - t0) * 1000.0,
+    context = ""
+    if state.latest_message_date:
+        context = f"Last dated message: {state.latest_message_date}. Resolve relative dates against it.\n"
+    prompt = create_reading_prompt(context + sanitized)
+    model = getattr(llm, "model", "unknown")
+    raw_output = call_with_retry(
+        llm, prompt, {}, budget, max_retries=1, observe=active_tracer.recorder(model, "reading", update_id),
     )
-
     reader_out = parse_reader_output(raw_output)
+    for index, message in enumerate(reader_out.messages, state.last_message_id + 1):
+        message.id = index
     for msg in reader_out.messages:
         for uc_raw in msg.unmapped:
             uc = UnmappedConstraint(area=uc_raw["area"], text=uc_raw["text"])
-            mapped = try_map(uc, llm, budget)
+            mapped = try_map(uc, llm, budget, observe=active_tracer.recorder(model, uc.area, update_id))
             if mapped is not None:
                 mapped.source_msg_id = msg.id
                 msg.constraints.append(
-                    type(msg.constraints[0])(**mapped.__dict__)
-                    if msg.constraints
-                    else mapped  # type: ignore[arg-type]
+                    ConstraintSchema(**mapped.__dict__)
                 )
 
     new_state, affected_areas, _ = validate_and_commit(
@@ -419,7 +435,8 @@ def run_update(
     area_results = dict(state.area_results if previous_areas is None else previous_areas)
     new_state.area_results = area_results
     if affected_areas:
-        recomputed = asyncio.run(_execute_solvers(affected_areas, new_state, new_state.constraints))
+        remaining = max(0.0, budget.max_duration - (time.monotonic() - started))
+        recomputed = asyncio.run(_execute_solvers(affected_areas, new_state, new_state.constraints, remaining))
         area_results.update(recomputed)
 
     plan = PlanOutput(
@@ -459,14 +476,15 @@ def main() -> None:
         uvicorn.run(app, host="127.0.0.1", port=8000)
         return
 
-    _start_server_thread()
     tracer = Tracer()
     event_log = EventLog(Path("state.json"))
     role_registry = RoleRegistry(Path("roles.json"))
 
+    provider = None
     if args:
+        provider = create_provider()
         pack_path = Path(args[0])
-        plan, state = run_full(pack_path)
+        plan, state = run_full(pack_path, provider=provider, tracer=tracer)
         print(plan.to_text())
     else:
         state = resume_from_crash(Path("state.json"))
@@ -478,6 +496,12 @@ def main() -> None:
             timestamp=datetime.now(timezone.utc),
         )
         print("Resumed from state.json. Enter a message, file path, or 'quit':")
+    from app.server import ctx
+    ctx.state, ctx.latest_plan, ctx.tracer, ctx.provider = state, plan, tracer, provider
+    _start_server_thread()
+
+    if args:
+        event_log = EventLog(Path("state.json"))
 
     update_idx = 0
     while True:
@@ -495,12 +519,14 @@ def main() -> None:
             plan, state = run_update(
                 user_in,
                 state,
+                provider=provider,
                 tracer=tracer,
                 event_log=event_log,
                 role_registry=role_registry,
                 update_id=f"update-{update_idx}",
                 previous_areas=plan.areas,
             )
+        ctx.state, ctx.latest_plan = state, plan
         print(plan.to_text())
 
 
