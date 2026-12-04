@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
+import warnings
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any
@@ -12,6 +14,11 @@ from typing import Any
 from dotenv import load_dotenv
 
 from app.validation.schema import SecurityError
+
+
+def parse_api_keys(raw_key: str) -> list[str]:
+    """Split comma-separated API keys into a clean non-empty list."""
+    return [k.strip() for k in raw_key.split(",") if k.strip()]
 
 
 class BudgetExceeded(Exception):
@@ -98,116 +105,171 @@ class LLMProvider(ABC):
 
 
 class OpenAIProvider(LLMProvider):
-    """OpenAI Chat Completions provider (also supports OpenAI-compatible endpoints)."""
+    """OpenAI Chat Completions provider with comma-separated key rotation."""
 
-    def __init__(self, model: str, api_key: str, base_url: str | None = None) -> None:
+    def __init__(self, model: str, api_key: str | list[str], base_url: str | None = None) -> None:
         from openai import OpenAI
 
         self.model = model
-        self.client = OpenAI(api_key=api_key, base_url=base_url) if base_url else OpenAI(api_key=api_key)
+        self._keys = parse_api_keys(api_key) if isinstance(api_key, str) else list(api_key)
+        self._clients = [
+            OpenAI(api_key=k, base_url=base_url) if base_url else OpenAI(api_key=k)
+            for k in self._keys
+        ]
+        self._lock = threading.Lock()
+        self._key_idx = 0
         self._last_usage: TokenUsage | None = None
+
+    def _next_client(self) -> Any:
+        with self._lock:
+            client = self._clients[self._key_idx % len(self._clients)]
+            self._key_idx += 1
+            return client
 
     def call(self, prompt: str, schema: dict[str, Any], timeout: float = 30.0) -> dict[str, Any]:
         self._last_usage = None
-        try:
-            response = self.client.chat.completions.create(
-                model=self.model,
-                messages=[{"role": "user", "content": prompt}],
-                response_format={"type": "json_object"},
-                timeout=timeout,
-            )
-            if getattr(response, "usage", None):
-                self._last_usage = TokenUsage(
-                    input=int(response.usage.prompt_tokens),
-                    output=int(response.usage.completion_tokens),
-                    total=int(response.usage.total_tokens),
+        last_exc: Exception | None = None
+        for _ in range(len(self._clients)):
+            client = self._next_client()
+            try:
+                response = client.chat.completions.create(
+                    model=self.model,
+                    messages=[{"role": "user", "content": prompt}],
+                    response_format={"type": "json_object"},
+                    timeout=timeout,
                 )
-            content = response.choices[0].message.content or "{}"
-            return json.loads(content)
-        except TimeoutError:
-            raise
-        except json.JSONDecodeError as exc:
-            raise ValueError(f"Invalid JSON from LLM: {exc}") from exc
-        except Exception as exc:
-            if "timeout" in str(exc).lower():
-                raise TimeoutError(f"LLM call timed out after {timeout}s") from exc
-            raise APIError(str(exc)) from exc
+                if getattr(response, "usage", None):
+                    self._last_usage = TokenUsage(
+                        input=int(response.usage.prompt_tokens),
+                        output=int(response.usage.completion_tokens),
+                        total=int(response.usage.total_tokens),
+                    )
+                content = response.choices[0].message.content or "{}"
+                return json.loads(content)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"Invalid JSON from LLM: {exc}") from exc
+            except Exception as exc:
+                last_exc = exc
+                msg = str(exc).lower()
+                if "429" in msg or "rate" in msg or "quota" in msg:
+                    continue
+                if "timeout" in msg:
+                    raise TimeoutError(f"LLM call timed out after {timeout}s") from exc
+                raise APIError(str(exc)) from exc
+        raise APIError(str(last_exc or "All API keys exhausted"))
 
     def usage(self) -> TokenUsage | None:
         return self._last_usage
 
 
 class AnthropicProvider(LLMProvider):
-    """Anthropic Messages API provider."""
+    """Anthropic Messages API provider with comma-separated key rotation."""
 
-    def __init__(self, model: str, api_key: str) -> None:
+    def __init__(self, model: str, api_key: str | list[str]) -> None:
         from anthropic import Anthropic
 
         self.model = model
-        self.client = Anthropic(api_key=api_key)
+        self._keys = parse_api_keys(api_key) if isinstance(api_key, str) else list(api_key)
+        self._clients = [Anthropic(api_key=k) for k in self._keys]
+        self._lock = threading.Lock()
+        self._key_idx = 0
         self._last_usage: TokenUsage | None = None
+
+    def _next_client(self) -> Any:
+        with self._lock:
+            client = self._clients[self._key_idx % len(self._clients)]
+            self._key_idx += 1
+            return client
 
     def call(self, prompt: str, schema: dict[str, Any], timeout: float = 30.0) -> dict[str, Any]:
         self._last_usage = None
-        try:
-            response = self.client.messages.create(
-                model=self.model,
-                max_tokens=4096,
-                messages=[{"role": "user", "content": prompt}],
-                timeout=timeout,
-            )
-            if getattr(response, "usage", None):
-                in_tok = int(response.usage.input_tokens)
-                out_tok = int(response.usage.output_tokens)
-                self._last_usage = TokenUsage(input=in_tok, output=out_tok, total=in_tok + out_tok)
-            text = "".join(
-                block.text for block in response.content if getattr(block, "type", "") == "text"
-            )
-            return json.loads(text)
-        except json.JSONDecodeError as exc:
-            raise ValueError(f"Invalid JSON from LLM: {exc}") from exc
-        except Exception as exc:
-            if "timeout" in str(exc).lower():
-                raise TimeoutError(f"LLM call timed out after {timeout}s") from exc
-            raise APIError(str(exc)) from exc
+        last_exc: Exception | None = None
+        for _ in range(len(self._clients)):
+            client = self._next_client()
+            try:
+                response = client.messages.create(
+                    model=self.model,
+                    max_tokens=4096,
+                    messages=[{"role": "user", "content": prompt}],
+                    timeout=timeout,
+                )
+                if getattr(response, "usage", None):
+                    in_tok = int(response.usage.input_tokens)
+                    out_tok = int(response.usage.output_tokens)
+                    self._last_usage = TokenUsage(input=in_tok, output=out_tok, total=in_tok + out_tok)
+                text = "".join(
+                    block.text for block in response.content if getattr(block, "type", "") == "text"
+                )
+                return json.loads(text)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"Invalid JSON from LLM: {exc}") from exc
+            except Exception as exc:
+                last_exc = exc
+                msg = str(exc).lower()
+                if "429" in msg or "rate" in msg or "quota" in msg:
+                    continue
+                if "timeout" in msg:
+                    raise TimeoutError(f"LLM call timed out after {timeout}s") from exc
+                raise APIError(str(exc)) from exc
+        raise APIError(str(last_exc or "All API keys exhausted"))
 
     def usage(self) -> TokenUsage | None:
         return self._last_usage
 
 
 class GoogleProvider(LLMProvider):
-    """Google Gemini API provider."""
+    """Google Gemini API provider with round-robin rotation across comma-separated keys."""
 
-    def __init__(self, model: str, api_key: str) -> None:
-        import google.generativeai as genai
+    def __init__(self, model: str, api_key: str | list[str]) -> None:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", FutureWarning)
+            import google.generativeai as genai
 
-        genai.configure(api_key=api_key)
         self.model = model
+        self._keys = parse_api_keys(api_key) if isinstance(api_key, str) else list(api_key)
         self._genai = genai
+        self._lock = threading.Lock()
+        self._key_idx = 0
         self._last_usage: TokenUsage | None = None
+
+    def _next_key(self) -> str:
+        with self._lock:
+            key = self._keys[self._key_idx % len(self._keys)]
+            self._key_idx += 1
+            return key
 
     def call(self, prompt: str, schema: dict[str, Any], timeout: float = 30.0) -> dict[str, Any]:
         self._last_usage = None
-        try:
-            gen_model = self._genai.GenerativeModel(self.model)
-            response = gen_model.generate_content(
-                prompt,
-                generation_config={"response_mime_type": "application/json"},
-                request_options={"timeout": timeout},
-            )
-            meta = getattr(response, "usage_metadata", None)
-            if meta:
-                in_tok = int(getattr(meta, "prompt_token_count", 0))
-                out_tok = int(getattr(meta, "candidates_token_count", 0))
-                tot_tok = int(getattr(meta, "total_token_count", in_tok + out_tok))
-                self._last_usage = TokenUsage(input=in_tok, output=out_tok, total=tot_tok)
-            return json.loads(response.text or "{}")
-        except json.JSONDecodeError as exc:
-            raise ValueError(f"Invalid JSON from LLM: {exc}") from exc
-        except Exception as exc:
-            if "timeout" in str(exc).lower():
-                raise TimeoutError(f"LLM call timed out after {timeout}s") from exc
-            raise APIError(str(exc)) from exc
+        last_exc: Exception | None = None
+        for _ in range(len(self._keys)):
+            key = self._next_key()
+            try:
+                with self._lock:
+                    self._genai.configure(api_key=key)
+                    gen_model = self._genai.GenerativeModel(self.model)
+                response = gen_model.generate_content(
+                    prompt,
+                    generation_config={"response_mime_type": "application/json"},
+                    request_options={"timeout": timeout},
+                )
+                meta = getattr(response, "usage_metadata", None)
+                if meta:
+                    in_tok = int(getattr(meta, "prompt_token_count", 0))
+                    out_tok = int(getattr(meta, "candidates_token_count", 0))
+                    tot_tok = int(getattr(meta, "total_token_count", in_tok + out_tok))
+                    self._last_usage = TokenUsage(input=in_tok, output=out_tok, total=tot_tok)
+                return json.loads(response.text or "{}")
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"Invalid JSON from LLM: {exc}") from exc
+            except Exception as exc:
+                last_exc = exc
+                msg = str(exc).lower()
+                if "429" in msg or "resource_exhausted" in msg or "quota" in msg or "rate" in msg:
+                    continue
+                if "timeout" in msg or "deadline" in msg:
+                    raise TimeoutError(f"LLM call timed out after {timeout}s") from exc
+                raise APIError(str(exc)) from exc
+        raise APIError(str(last_exc or "All Google API keys exhausted"))
 
     def usage(self) -> TokenUsage | None:
         return self._last_usage
@@ -227,16 +289,19 @@ def create_provider(
     if not resolved_provider:
         raise ConfigurationError("Missing required environment variable: LLM_PROVIDER")
     if not resolved_model:
+        resolved_model = "gemini-3.5-flash-lite" if resolved_provider == "google" else ""
+    if not resolved_model:
         raise ConfigurationError("Missing required environment variable: LLM_MODEL")
-    if not resolved_key and resolved_provider != "ollama":
+    keys = parse_api_keys(resolved_key)
+    if not keys and resolved_provider != "ollama":
         raise ConfigurationError("Missing required environment variable: LLM_API_KEY")
 
     if resolved_provider == "openai":
-        return OpenAIProvider(resolved_model, resolved_key, base_url=os.getenv("LLM_BASE_URL"))
+        return OpenAIProvider(resolved_model, keys, base_url=os.getenv("LLM_BASE_URL"))
     if resolved_provider == "anthropic":
-        return AnthropicProvider(resolved_model, resolved_key)
+        return AnthropicProvider(resolved_model, keys)
     if resolved_provider == "google":
-        return GoogleProvider(resolved_model, resolved_key)
+        return GoogleProvider(resolved_model, keys)
     if resolved_provider == "ollama":
         base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1")
         return OpenAIProvider(resolved_model, resolved_key or "ollama", base_url=base_url)
