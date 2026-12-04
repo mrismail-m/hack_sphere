@@ -3,68 +3,202 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>HackSphere | Flood Relief</title>
+  <title>HackShpere — Flood Relief Intelligence</title>
+  <script>
+    (() => {
+      let theme = "light";
+      try {
+        const saved = localStorage.getItem("relief-theme");
+        if (saved === "light" || saved === "dark") theme = saved;
+      } catch {}
+      document.documentElement.dataset.theme = theme;
+    })();
+  </script>
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/app.js" defer></script>
 </head>
 <body>
-  <aside class="sidebar">
-    <a class="brand" href="#overview"><span class="mark" aria-hidden="true">✳</span> Relief Ops</a>
-    <nav id="navigation" aria-label="Plan views">
-      <a href="#overview">Overview</a>
-      <a href="#shelter">Shelter</a>
-      <a href="#food">Food</a>
-      <a href="#transport">Transport</a>
-      <a href="#medical">Medical</a>
-      <a href="#budget">Budget</a>
-      <a href="#shifts">Shifts</a>
-      <a href="#trace">Model trace</a>
-      <a href="#decisions">Message decisions</a>
-    </nav>
-  </aside>
-  <main>
-    <header class="topbar">
-      <span>HackSphere / Flood relief</span>
-      <span id="connection" class="connection" role="status">Connecting</span>
-      <a class="export" href="/export">Export plan &amp; trace</a>
-    </header>
+  <div class="shell">
+    <aside class="sidebar" aria-label="Primary navigation">
+      <a class="brand" href="#overview" title="Flood Relief Ops">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M12 3v18M4.5 7.5l15 9M19.5 7.5l-15 9" stroke-width="2" stroke-linecap="round"/>
+          <circle cx="12" cy="12" r="3"/>
+        </svg>
+      </a>
+      <nav id="navigation" role="tablist" aria-label="Dashboard sections">
+        <button type="button" class="rail-button" role="tab" data-tab="overview" aria-selected="true" title="Overview">◉</button>
+        <button type="button" class="rail-button" role="tab" data-tab="plan" aria-selected="false" title="Relief Plan">▦</button>
+        <button type="button" class="rail-button" role="tab" data-tab="updates" aria-selected="false" title="Live Update &amp; Roles">✎</button>
+        <button type="button" class="rail-button" role="tab" data-tab="trace" aria-selected="false" title="AI Trace">⚡</button>
+        <button type="button" class="rail-button" role="tab" data-tab="decisions" aria-selected="false" title="Decisions &amp; Rejections">⚑</button>
+      </nav>
+      <button type="button" id="theme-toggle" class="theme-toggle secondary" aria-pressed="false" aria-label="Switch to dark theme">☾</button>
+    </aside>
 
-    <section id="overview" aria-labelledby="overview-title">
-      <div class="hero">
-        <div><h1 id="overview-title">Flood relief plan</h1><p id="plan-status" role="status">Waiting for a plan.</p></div>
-        <a class="button" href="#update">Add an update</a>
-      </div>
-      <div id="areas" class="areas" aria-label="Operational areas"></div>
-    </section>
-    <section id="trace" class="panel">
-      <h2>Model trace</h2>
-      <p id="token-summary"></p>
-      <div id="trace-list"></div>
-    </section>
-    <section id="decisions" class="panel">
-      <h2>Message decisions</h2>
-      <div id="decision-list"></div>
-    </section>
-    <section id="update" class="panel">
-      <h2>Submit a message</h2>
-      <form id="message-form">
-        <label for="message">Message as received</label>
-        <textarea id="message" name="message" rows="5" maxlength="10000" required></textarea>
-        <div id="role-field" hidden>
-          <label for="role">Role</label>
-          <select id="role" name="role"><option value="">Detect from message</option></select>
-          <button type="button" id="toggle-role" class="secondary" aria-expanded="false" aria-controls="role-form">Add role</button>
+    <div class="workspace">
+      <header class="topbar">
+        <div class="row">
+          <strong>Flood Relief Ops</strong>
+          <span id="connection" class="pill" role="status">Connecting</span>
+          <span id="plan-status" class="muted">Waiting for a plan.</span>
         </div>
-        <button type="submit">Process message</button>
-        <span id="update-status" role="status"></span>
-      </form>
-      <form id="role-form" hidden>
-        <label for="new-role">New role name</label>
-        <input id="new-role" name="name" maxlength="64" required>
-        <button type="submit">Save role</button>
-        <span id="role-status" role="status"></span>
-      </form>
-    </section>
-  </main>
+        <div class="row header-actions">
+          <button type="button" class="secondary" id="refresh-btn">Refresh</button>
+          <a class="primary-action" href="/export">Export Plan &amp; Trace</a>
+        </div>
+      </header>
+
+      <main id="pages">
+        <section id="panel-overview" class="page" role="tabpanel">
+          <div class="lead">
+            <div>
+              <p class="kicker">5-DAY RELIEF OPERATION</p>
+              <h1>Flood Relief Intelligence</h1>
+              <p class="muted">Deterministic constraint solver backed by structured LLM reading.</p>
+            </div>
+            <button type="button" class="primary-action" data-jump="updates">Submit Update</button>
+          </div>
+
+          <div class="overview-metrics" id="overview-metrics" data-plan-status="valid">
+            <article class="card overview-metric">
+              <h2>Displaced Families</h2>
+              <div class="metric-number" id="kpi-families">—</div>
+            </article>
+            <article class="card overview-metric">
+              <h2>5-Day Ration</h2>
+              <div class="metric-number" id="kpi-ration">—</div>
+            </article>
+            <article class="card overview-metric">
+              <h2>Planned Spend</h2>
+              <div class="metric-number" id="kpi-cost">—</div>
+            </article>
+            <article class="card overview-metric">
+              <h2>Model Calls</h2>
+              <div class="metric-number" id="kpi-calls">0</div>
+            </article>
+            <article class="card overview-metric">
+              <h2>Reported Tokens</h2>
+              <div class="metric-number" id="kpi-tokens">0</div>
+            </article>
+          </div>
+
+          <div class="intelligence-grid">
+            <article class="card run-brief">
+              <div class="brief-mark" aria-hidden="true">✳</div>
+              <p class="brief-summary" id="brief-summary">Load a message pack via CLI or submit a live update to inspect the 5-day allocation.</p>
+              <button type="button" class="primary-action" data-jump="plan">Inspect 6 Area Plans</button>
+            </article>
+            <article class="card constraint-preview">
+              <h2>Validation &amp; Constraint Health</h2>
+              <p class="muted" id="health-copy">No run loaded yet.</p>
+              <div class="constraint-strip" id="health-strip" aria-hidden="true">
+                <span style="width:100%"></span>
+                <span style="width:0%"></span>
+                <span style="width:0%"></span>
+              </div>
+              <div class="row" id="health-pills"></div>
+              <button type="button" class="secondary" data-jump="decisions">View Decisions</button>
+            </article>
+          </div>
+        </section>
+
+        <section id="panel-plan" class="page" role="tabpanel" hidden>
+          <div class="lead">
+            <div>
+              <p class="kicker">AREA ALLOCATIONS</p>
+              <h1>6-Area Relief Plan</h1>
+              <p class="muted">Click any section inside an area card to inspect allocations and source message IDs.</p>
+            </div>
+          </div>
+          <div id="areas" class="plan-grid" aria-label="Operational areas"></div>
+        </section>
+
+        <section id="panel-updates" class="page" role="tabpanel" hidden>
+          <div class="lead">
+            <div>
+              <p class="kicker">LIVE MESSAGE INGESTION</p>
+              <h1>Submit Update</h1>
+              <p class="muted">Select an existing stakeholder role or add a new role before applying an update.</p>
+            </div>
+          </div>
+          <div class="feature-pair">
+            <article class="card">
+              <h2>New Operational Message</h2>
+              <form id="message-form" class="stack">
+                <div>
+                  <label for="message">Message text (English or Roman Urdu)</label>
+                  <textarea id="message" name="message" rows="5" maxlength="10000" placeholder="e.g. Ration supplier: Salam, rate ab Rs 280 per kg ho gaya hai, kal se." required></textarea>
+                </div>
+                <div id="role-field">
+                  <label for="role">Sender Role</label>
+                  <div class="row">
+                    <select id="role" name="role">
+                      <option value="">Detect from message</option>
+                    </select>
+                    <button type="button" id="toggle-role" class="secondary" aria-expanded="false" aria-controls="role-form">+ Add Role</button>
+                  </div>
+                </div>
+                <div class="row">
+                  <button type="submit" class="primary-action">Process Update</button>
+                  <span id="update-status" class="muted" role="status"></span>
+                </div>
+              </form>
+            </article>
+
+            <article class="card" id="role-card">
+              <h2>Role Registry</h2>
+              <p class="muted">Existing roles and newly added custom roles are enforced on update.</p>
+              <form id="role-form" class="stack" hidden>
+                <div>
+                  <label for="new-role">New role name</label>
+                  <input id="new-role" name="name" maxlength="64" placeholder="e.g. Regional Logistics Lead" required>
+                </div>
+                <div>
+                  <label>Allowed areas</label>
+                  <div class="row" id="role-areas">
+                    <label class="chip-check"><input type="checkbox" value="all" checked> All areas</label>
+                    <label class="chip-check"><input type="checkbox" value="shelter"> Shelter</label>
+                    <label class="chip-check"><input type="checkbox" value="food"> Food</label>
+                    <label class="chip-check"><input type="checkbox" value="transport"> Transport</label>
+                    <label class="chip-check"><input type="checkbox" value="medical"> Medical</label>
+                    <label class="chip-check"><input type="checkbox" value="budget"> Budget</label>
+                    <label class="chip-check"><input type="checkbox" value="shifts"> Shifts</label>
+                  </div>
+                </div>
+                <div class="row">
+                  <button type="submit" class="primary-action">Save Role</button>
+                  <span id="role-status" class="muted" role="status"></span>
+                </div>
+              </form>
+              <div id="role-list" class="row" style="margin-top:14px"></div>
+            </article>
+          </div>
+        </section>
+
+        <section id="panel-trace" class="page" role="tabpanel" hidden>
+          <div class="lead">
+            <div>
+              <p class="kicker">MODEL OBSERVABILITY</p>
+              <h1>AI Call Trace</h1>
+              <p id="token-summary" class="muted">No model calls recorded.</p>
+            </div>
+          </div>
+          <div id="trace-list" class="stack"></div>
+        </section>
+
+        <section id="panel-decisions" class="page" role="tabpanel" hidden>
+          <div class="lead">
+            <div>
+              <p class="kicker">VALIDATION AUDIT</p>
+              <h1>Rejected, Stale &amp; Blockers</h1>
+              <p class="muted">Every rejected message logs the specific rule violated while keeping the plan valid.</p>
+            </div>
+          </div>
+          <div id="decision-list" class="stack"></div>
+        </section>
+      </main>
+    </div>
+  </div>
 </body>
 </html>

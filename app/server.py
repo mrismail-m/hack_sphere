@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from collections import deque
 from datetime import datetime, timezone
@@ -18,7 +19,7 @@ from app.core.state import EventLog, State, resume_from_crash
 from app.llm.client import LLMProvider, create_provider
 from app.tracer import AuditLogger, Tracer, export_plan_and_trace
 from app.validation.authority import RoleRegistry
-from app.validation.schema import PlanOutput, SecurityError
+from app.validation.schema import AreaResult, PlanOutput, SecurityError
 from run import run_update
 
 
@@ -108,7 +109,38 @@ class ServerContext:
         self.provider: LLMProvider | None = None
         self.audit_logger: AuditLogger = AuditLogger(Path("output"))
         self.update_counter: int = 0
-        self.latest_plan: PlanOutput = PlanOutput(
+        self.latest_plan: PlanOutput = self._load_latest_plan()
+
+    def _load_latest_plan(self) -> PlanOutput:
+        snapshot = Path("output") / "latest_plan.json"
+        if snapshot.exists():
+            try:
+                raw = json.loads(snapshot.read_text(encoding="utf-8"))
+                areas = {
+                    name: AreaResult(
+                        area=name,
+                        allocations=data.get("allocations", {}),
+                        cost=int(data.get("cost", 0)),
+                        provenance=data.get("provenance", {}),
+                        shortfalls=data.get("shortfalls", []),
+                        assumptions=data.get("assumptions", []),
+                        is_approximate=bool(data.get("is_approximate", False)),
+                    )
+                    for name, data in raw.get("areas", {}).items()
+                }
+                ts_raw = raw.get("timestamp")
+                ts = datetime.fromisoformat(ts_raw) if ts_raw else datetime.now(timezone.utc)
+                return PlanOutput(
+                    areas=areas,
+                    trace=raw.get("trace", []),
+                    rejections=raw.get("rejections", []),
+                    blockers=raw.get("blockers", []),
+                    timestamp=ts,
+                    warnings=raw.get("warnings", []),
+                )
+            except Exception:
+                pass
+        return PlanOutput(
             areas={},
             trace=[],
             rejections=self.state.rejections,
@@ -194,7 +226,10 @@ async def post_update(payload: UpdateRequest, request: Request) -> dict[str, Any
 @app.get("/export")
 async def export_plan(fmt: str = "text") -> Any:
     """Export current plan and trace as plain text or JSON."""
-    export_plan_and_trace(ctx.latest_plan, Path("output"))
+    if not ctx.latest_plan.areas:
+        ctx.latest_plan = ctx._load_latest_plan()
+    else:
+        export_plan_and_trace(ctx.latest_plan, Path("output"))
     if fmt == "json":
         return JSONResponse(ctx.latest_plan.to_dict())
     return PlainTextResponse(ctx.latest_plan.to_text())

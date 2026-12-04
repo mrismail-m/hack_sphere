@@ -144,11 +144,15 @@ def export_plan_and_trace(
     output_dir: Path = Path("output"),
     filename: str = "plan_and_trace.txt",
 ) -> Path:
-    """Safely export PlanOutput text to output/plan_and_trace.txt."""
+    """Safely export PlanOutput text and latest_plan.json to output/."""
     target = _safe_output_path(output_dir, filename)
     text = plan.to_text()
     encoded = text.encode("utf-8")
     if len(encoded) > MAX_EXPORT_BYTES:
         raise ValueError(f"Export exceeds max 10 MB limit ({len(encoded)} bytes)")
     target.write_text(text, encoding="utf-8")
+
+    # Persist structured snapshot so UI displays the last CLI or UI run.
+    snapshot_path = _safe_output_path(output_dir, "latest_plan.json")
+    snapshot_path.write_text(plan.to_json(), encoding="utf-8")
     return target
