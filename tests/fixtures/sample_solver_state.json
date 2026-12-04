@@ -1,0 +1,46 @@
+{
+  "family_count": 112,
+  "people_per_family": 5,
+  "women_children_ratio": 70,
+  "start_date": "2026-11-20",
+  "operation_days": 5,
+  "camps": {
+    "Govt Girls School": {"capacity": 250},
+    "Community Hall": {"capacity": 200},
+    "BHU grounds": {"capacity": 150, "vehicle_accessible": false, "road": "Dhok Bridge"}
+  },
+  "funds": {
+    "food first": {"pool": "food", "amount": 500000, "release_date": "2026-11-20"},
+    "food second": {"pool": "food", "amount": 400000, "release_date": "2026-11-24"},
+    "medical": {"pool": "medical", "amount": 300000},
+    "logistics": {"pool": "shelter_transport", "amount": 450000}
+  },
+  "vehicles": {
+    "Truck 1": {"type": "truck", "payload_capacity": 1000, "cost_per_trip": 18000},
+    "Truck 2": {"type": "truck", "payload_capacity": 1000, "cost_per_trip": 18000},
+    "Pickup": {"type": "pickup", "payload_capacity": 600, "cost_per_trip": 8000},
+    "Cold-box van": {"type": "van", "payload_capacity": 300, "cost_per_trip": 10000, "has_generator": true, "has_cold_box": true}
+  },
+  "roads": {"Dhok Bridge": {"closed": true, "allowed_vehicles": ["pickup"]}},
+  "ration_rate": 260,
+  "ration_kg_day": 3,
+  "bedding_kit_cost": 2500,
+  "medicine_pack_cost": 350,
+  "camp_open": 8,
+  "camp_close": 20,
+  "shift_hours": 6,
+  "volunteer_max_hours": 8,
+  "volunteers_per_shift": 4,
+  "volunteers": 24,
+  "doctor_cutoff": 18,
+  "provenance": {
+    "camp_capacity": [1],
+    "family_count": [1, 2, 11],
+    "ration_kg_day": [2],
+    "ration_rate": [6],
+    "vehicle": [7],
+    "road": [8],
+    "doctor_hours": [9],
+    "volunteer_count": [10]
+  }
+}

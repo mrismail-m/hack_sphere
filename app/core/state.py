@@ -14,6 +14,7 @@ from typing import Any, Literal
 
 from app.core.constraints import Constraint
 from app.validation.schema import (
+    AreaResult,
     Camp,
     Fund,
     MedicalAllocation,
@@ -126,6 +127,7 @@ class State:
     fact_history: dict[str, dict[str, Any]] = field(default_factory=dict)
     rejections: list[dict[str, Any]] = field(default_factory=list)
     blockers: list[dict[str, Any]] = field(default_factory=list)
+    area_results: dict[str, AreaResult] = field(default_factory=dict, repr=False)
 
     def copy(self) -> State:
         """Deep copy for isolated validation before commit."""

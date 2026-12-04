@@ -346,6 +346,7 @@ def run_full(
     )
     areas_to_solve = affected_areas or sorted(AREA_NAMES)
     area_results = asyncio.run(_execute_solvers(areas_to_solve, state, state.constraints))
+    state.area_results = area_results
 
     plan = PlanOutput(
         areas=area_results,
@@ -415,7 +416,8 @@ def run_update(
         selected_role=selected_role,
     )
 
-    area_results = dict(previous_areas or {})
+    area_results = dict(state.area_results if previous_areas is None else previous_areas)
+    new_state.area_results = area_results
     if affected_areas:
         recomputed = asyncio.run(_execute_solvers(affected_areas, new_state, new_state.constraints))
         area_results.update(recomputed)

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HackSphere | Flood Relief</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="#overview"><span class="mark" aria-hidden="true">✳</span> Relief Ops</a>
+    <nav id="navigation" aria-label="Plan views">
+      <a href="#overview">Overview</a>
+      <a href="#shelter">Shelter</a>
+      <a href="#food">Food</a>
+      <a href="#transport">Transport</a>
+      <a href="#medical">Medical</a>
+      <a href="#budget">Budget</a>
+      <a href="#shifts">Shifts</a>
+      <a href="#trace">Model trace</a>
+      <a href="#decisions">Message decisions</a>
+    </nav>
+  </aside>
+  <main>
+    <header class="topbar">
+      <span>HackSphere / Flood relief</span>
+      <span id="connection" class="connection" role="status">Connecting</span>
+      <a class="export" href="/export">Export plan &amp; trace</a>
+    </header>
+
+    <section id="overview" aria-labelledby="overview-title">
+      <div class="hero">
+        <div><h1 id="overview-title">Flood relief plan</h1><p id="plan-status" role="status">Waiting for a plan.</p></div>
+        <a class="button" href="#update">Add an update</a>
+      </div>
+      <div id="areas" class="areas" aria-label="Operational areas"></div>
+    </section>
+    <section id="trace" class="panel">
+      <h2>Model trace</h2>
+      <p id="token-summary"></p>
+      <div id="trace-list"></div>
+    </section>
+    <section id="decisions" class="panel">
+      <h2>Message decisions</h2>
+      <div id="decision-list"></div>
+    </section>
+    <section id="update" class="panel">
+      <h2>Submit a message</h2>
+      <form id="message-form">
+        <label for="message">Message as received</label>
+        <textarea id="message" name="message" rows="5" maxlength="10000" required></textarea>
+        <div id="role-field" hidden>
+          <label for="role">Role</label>
+          <select id="role" name="role"><option value="">Detect from message</option></select>
+          <button type="button" id="toggle-role" class="secondary" aria-expanded="false" aria-controls="role-form">Add role</button>
+        </div>
+        <button type="submit">Process message</button>
+        <span id="update-status" role="status"></span>
+      </form>
+      <form id="role-form" hidden>
+        <label for="new-role">New role name</label>
+        <input id="new-role" name="name" maxlength="64" required>
+        <button type="submit">Save role</button>
+        <span id="role-status" role="status"></span>
+      </form>
+    </section>
+  </main>
+</body>
+</html>
