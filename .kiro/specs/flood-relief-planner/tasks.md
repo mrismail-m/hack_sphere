@@ -2,15 +2,29 @@
 
 ## Overview
 
-Incremental build following plan.md §12 build order. Each group maps to a time target:
+Incremental build following plan.md §12 build order, split between two coding agents (**Ismail** and **Adeel**) with zero file-ownership overlap:
 
-| Group | Target | Steps |
+| Agent | Scope | Tasks |
 |---|---|---|
-| Setup + Core Infrastructure | 12:10 PM | plan.md §12 steps 1–2 |
-| LLM + Validation + Solvers + Server | 12:50 PM | plan.md §12 steps 3–5 |
-| Tests + Dashboard | 1:05 PM | plan.md §12 steps 6–7 |
-| README + Final Check | 1:15 PM | plan.md §12 step 8 |
-| Buffer / Code Freeze | 1:25 PM | — |
+| **Ismail** | Core + LLM + Validation + Pipeline + Server (backend infrastructure) | Tasks 1–9, 17–19 |
+| **Adeel** | Solvers + Tests + Dashboard + Polish (domain logic + output) | Tasks 10–16, 20–23 |
+
+### Time Targets
+
+| Group | Owner | Target | Steps |
+|---|---|---|---|
+| Setup + Core Infrastructure | Ismail | 12:10 PM | plan.md §12 steps 1–2 |
+| LLM + Validation + Pipeline + Server | Ismail | 12:50 PM | plan.md §12 steps 3–5 |
+| Solvers (Domain Logic) | Adeel | 12:50 PM | plan.md §12 steps 3–5 |
+| Tests + Dashboard | Adeel | 1:05 PM | plan.md §12 steps 6–7 |
+| README + Final Check | Adeel (joint verify) | 1:15 PM | plan.md §12 step 8 |
+| Buffer / Code Freeze | Both | 1:25 PM | — |
+
+### Shared Interface Contracts (Sync Points)
+- **Task 1.1** (Ismail) creates the directory tree and `__init__.py` stubs first so Adeel can start Task 10–16 immediately.
+- **`app/validation/schema.py`** (Ismail) defines `State`, `AreaResult`, `PlanOutput`, `Camp`, `Fund`, `Vehicle`, `Road`, `Constraint` — Adeel's solvers import these types.
+- **`app/solvers/base.py`** (Adeel) exposes `BaseSolver` and `run_solvers_concurrently` — Ismail's Task 17 (`run.py`) calls this.
+- **`app/server.py` ↔ `public/`**: Ismail exposes `GET /`, `POST /update` (accepting `message` + `role`), `GET /roles`, `POST /roles`, `GET /export`, and `WebSocket /ws`; Adeel's `public/app.js` consumes them with the Role Selector + Add New Role UI.
 
 The design document uses Python throughout. All implementation, type hints, and test code must be Python 3.11+.
 
@@ -20,7 +34,7 @@ The design document uses Python throughout. All implementation, type hints, and 
 
 ---
 
-### Group A — Setup & Core Infrastructure _(target: 12:10 PM)_
+### Group A — Setup & Core Infrastructure — **[Owner: Ismail]** _(target: 12:10 PM)_
 
 ---
 
@@ -104,7 +118,7 @@ The design document uses Python throughout. All implementation, type hints, and 
 
 ---
 
-### Group B — LLM Integration _(target: 12:10 PM, same wave as Group A)_
+### Group B — LLM Integration — **[Owner: Ismail]** _(target: 12:10 PM, same wave as Group A)_
 
 ---
 
@@ -145,7 +159,7 @@ The design document uses Python throughout. All implementation, type hints, and 
 
 ---
 
-### Group C — Reader & Coverage Check _(target: 12:10 PM)_
+### Group C — Reader & Coverage Check — **[Owner: Ismail]** _(target: 12:10 PM)_
 
 ---
 
@@ -192,7 +206,7 @@ The design document uses Python throughout. All implementation, type hints, and 
 
 ---
 
-### Group D — Validation Pipeline _(target: 12:50 PM)_
+### Group D — Validation Pipeline — **[Owner: Ismail]** _(target: 12:50 PM)_
 
 ---
 
@@ -270,7 +284,7 @@ The design document uses Python throughout. All implementation, type hints, and 
 
 ---
 
-### Group E — Solvers _(target: 12:50 PM)_
+### Group E — Solvers — **[Owner: Adeel]** _(target: 12:50 PM)_
 
 ---
 
@@ -412,7 +426,7 @@ The design document uses Python throughout. All implementation, type hints, and 
 
 ---
 
-### Group F — Pipeline Assembly & CLI _(target: 12:50 PM)_
+### Group F — Pipeline Assembly & CLI — **[Owner: Ismail]** _(target: 12:50 PM)_
 
 ---
 
@@ -470,7 +484,7 @@ The design document uses Python throughout. All implementation, type hints, and 
 
 ---
 
-### Group G — Server & WebSocket _(target: 12:50 PM)_
+### Group G — Server & WebSocket — **[Owner: Ismail]** _(target: 12:50 PM)_
 
 ---
 
@@ -480,8 +494,9 @@ The design document uses Python throughout. All implementation, type hints, and 
     - Close on rate-limit breach
     - _Requirements: 18.1–18.5_
 
-  - [ ] 19.2 Implement REST endpoints: `GET /`, `POST /update`, `GET /export`
-    - `POST /update` acquires `asyncio.Lock` before calling `run_update`
+  - [ ] 19.2 Implement REST endpoints: `GET /`, `POST /update`, `GET /roles`, `POST /roles`, `GET /export`
+    - `POST /update` accepts `{message, role}` and acquires `asyncio.Lock` before calling `run_update`
+    - `GET /roles` & `POST /roles` manage the dynamic Role Registry (existing + newly added roles)
     - Serialise concurrent requests; process in arrival order
     - _Requirements: 19.1, 19.4_
 
@@ -494,7 +509,7 @@ The design document uses Python throughout. All implementation, type hints, and 
 
 ---
 
-### Group H — Tests (Steps 6–7) _(target: 1:05 PM)_
+### Group H — Tests (Steps 6–7) — **[Owner: Adeel]** _(target: 1:05 PM)_
 
 ---
 
@@ -554,7 +569,7 @@ The design document uses Python throughout. All implementation, type hints, and 
 
 ---
 
-### Group I — Dashboard _(target: 1:05 PM)_
+### Group I — Dashboard — **[Owner: Adeel]** _(target: 1:05 PM)_
 
 ---
 
@@ -563,7 +578,7 @@ The design document uses Python throughout. All implementation, type hints, and 
     - Six area cards (shelter, food, transport, medical, budget, shifts) each showing key numbers and source IDs
     - Trace panel: numbered LLM calls with token totals
     - Rejection/stale/blocker panel
-    - Live update panel (textarea + submit button)
+    - Live update panel (textarea + Role Selector `<select>` + "+ Add New Role" inline form + submit button)
     - _Requirements: 17.1–17.6, 17.9, 17.10_
 
   - [ ] 22.2 Write `public/style.css`
@@ -572,13 +587,13 @@ The design document uses Python throughout. All implementation, type hints, and 
 
   - [ ] 22.3 Write `public/app.js`
     - Open `WebSocket /ws`; on message update the matching area card or trace entry in-place
-    - Submit button: `POST /update` with raw message text; show spinner during processing
+    - Submit button: `POST /update` with `{message, role}` (including newly added roles via `POST /roles`); show spinner during processing
     - Provenance view: click any allocation → fetch and display source message IDs inline
     - _Requirements: 17.7, 17.8, 17.9_
 
 ---
 
-### Group J — README & Final Polish _(target: 1:15 PM)_
+### Group J — README & Final Polish — **[Owner: Adeel]** _(target: 1:15 PM)_
 
 ---
 

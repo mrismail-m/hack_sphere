@@ -1,0 +1,11 @@
+.env
+.venv/
+state.json
+state.json.backup
+state.tmp
+roles.json
+output/
+__pycache__/
+*.pyc
+.hypothesis/
+.pytest_cache/
