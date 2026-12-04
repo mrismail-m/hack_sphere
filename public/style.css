@@ -104,6 +104,60 @@ h2 { font-size: 17px; letter-spacing: -.02em; }
   box-shadow: 0 3px 9px #18132314;
 }
 
+.rail-button svg {
+  width: 18px;
+  height: 18px;
+  display: block;
+}
+
+.upload-control {
+  position: relative;
+  overflow: hidden;
+  cursor: pointer;
+}
+.upload-control input[type=file] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  cursor: pointer;
+}
+
+.table-scroll { overflow-x: auto; margin-top: 12px; }
+.data-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.data-table th, .data-table td {
+  padding: 9px 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+.data-table th { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+
+.bar-track { height: 7px; border-radius: 99px; background: var(--chip); overflow: hidden; margin-top: 5px; min-width: 72px; }
+.bar-fill { height: 100%; border-radius: inherit; background: linear-gradient(90deg, #64bcb1, #328b83); }
+.pool-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+.pool-card { background: var(--bg); border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
+
+.toast {
+  margin-top: 14px;
+  padding: 12px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  box-shadow: 0 8px 24px #15162912;
+}
+.toast.accepted { background: #dbeee1; color: #244532; border-color: #b7dec3; }
+.toast.rejected { background: #f4e0e3; color: #753440; border-color: #e6bfc6; }
+.card.updated-flash {
+  outline: 2px solid #4bb875;
+  box-shadow: 0 0 0 6px #4bb87526;
+}
+
 .theme-toggle {
   width: 38px;
   height: 36px;
@@ -281,7 +335,7 @@ textarea, input:not([type=checkbox]), select {
   .shell { grid-template-columns: 1fr; }
   .sidebar { position: static; flex-direction: row; justify-content: space-between; }
   .sidebar nav { flex-direction: row; overflow: auto; }
-  .intelligence-grid, .plan-grid, .feature-pair { grid-template-columns: 1fr; }
+  .intelligence-grid, .plan-grid, .feature-pair, .pool-grid { grid-template-columns: 1fr; }
   .overview-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .overview-metric:nth-child(n) { grid-column: auto; }
 }

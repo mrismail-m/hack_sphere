@@ -6,6 +6,7 @@ import copy
 import json
 import logging
 import os
+import pickle
 import threading
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -201,6 +202,32 @@ def project(events: list[Event]) -> State:
         if event.type == "apply":
             apply_event(state, event)
     return state
+
+
+def save_latest_state(state: State, output_dir: Path = Path("output")) -> None:
+    """Persist full State snapshot so --serve and CLI share identical state."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    target = output_dir / "latest_state.pkl"
+    tmp = output_dir / "latest_state.tmp"
+    with tmp.open("wb") as f:
+        pickle.dump(state, f)
+        f.flush()
+        os.fsync(f.fileno())
+    tmp.replace(target)
+
+
+def load_latest_state(output_dir: Path = Path("output")) -> State | None:
+    """Load persisted State snapshot if available."""
+    target = output_dir / "latest_state.pkl"
+    if not target.exists():
+        return None
+    try:
+        with target.open("rb") as f:
+            loaded = pickle.load(f)
+        return loaded if isinstance(loaded, State) else None
+    except Exception as exc:
+        logger.warning("Failed to load %s: %s", target, exc)
+        return None
 
 
 def resume_from_crash(state_path: Path = Path("state.json")) -> State:

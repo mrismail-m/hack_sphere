@@ -27,11 +27,21 @@
         </svg>
       </a>
       <nav id="navigation" role="tablist" aria-label="Dashboard sections">
-        <button type="button" class="rail-button" role="tab" data-tab="overview" aria-selected="true" title="Overview">◉</button>
-        <button type="button" class="rail-button" role="tab" data-tab="plan" aria-selected="false" title="Relief Plan">▦</button>
-        <button type="button" class="rail-button" role="tab" data-tab="updates" aria-selected="false" title="Live Update &amp; Roles">✎</button>
-        <button type="button" class="rail-button" role="tab" data-tab="trace" aria-selected="false" title="AI Trace">⚡</button>
-        <button type="button" class="rail-button" role="tab" data-tab="decisions" aria-selected="false" title="Decisions &amp; Rejections">⚑</button>
+        <button type="button" class="rail-button" role="tab" data-tab="overview" aria-selected="true" title="Overview">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>
+        </button>
+        <button type="button" class="rail-button" role="tab" data-tab="plan" aria-selected="false" title="6-Area Relief Plan">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+        </button>
+        <button type="button" class="rail-button" role="tab" data-tab="updates" aria-selected="false" title="Live Update &amp; Roles">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 8v6"/><path d="M9 11h6"/></svg>
+        </button>
+        <button type="button" class="rail-button" role="tab" data-tab="trace" aria-selected="false" title="AI Call Trace">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+        </button>
+        <button type="button" class="rail-button" role="tab" data-tab="decisions" aria-selected="false" title="Decisions &amp; Rejections">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>
+        </button>
       </nav>
       <button type="button" id="theme-toggle" class="theme-toggle secondary" aria-pressed="false" aria-label="Switch to dark theme">☾</button>
     </aside>
@@ -44,10 +54,15 @@
           <span id="plan-status" class="muted">Waiting for a plan.</span>
         </div>
         <div class="row header-actions">
-          <button type="button" class="secondary" id="refresh-btn">Refresh</button>
+          <label class="upload-control secondary" title="Upload a .txt message pack">
+            <span id="upload-label">Upload .txt Pack</span>
+            <input type="file" id="pack-upload" accept=".txt">
+          </label>
           <a class="primary-action" href="/export">Export Plan &amp; Trace</a>
         </div>
       </header>
+
+      <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
       <main id="pages">
         <section id="panel-overview" class="page" role="tabpanel">
@@ -153,18 +168,6 @@
                 <div>
                   <label for="new-role">New role name</label>
                   <input id="new-role" name="name" maxlength="64" placeholder="e.g. Regional Logistics Lead" required>
-                </div>
-                <div>
-                  <label>Allowed areas</label>
-                  <div class="row" id="role-areas">
-                    <label class="chip-check"><input type="checkbox" value="all" checked> All areas</label>
-                    <label class="chip-check"><input type="checkbox" value="shelter"> Shelter</label>
-                    <label class="chip-check"><input type="checkbox" value="food"> Food</label>
-                    <label class="chip-check"><input type="checkbox" value="transport"> Transport</label>
-                    <label class="chip-check"><input type="checkbox" value="medical"> Medical</label>
-                    <label class="chip-check"><input type="checkbox" value="budget"> Budget</label>
-                    <label class="chip-check"><input type="checkbox" value="shifts"> Shifts</label>
-                  </div>
                 </div>
                 <div class="row">
                   <button type="submit" class="primary-action">Save Role</button>

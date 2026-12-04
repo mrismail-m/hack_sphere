@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import tempfile
 import time
 from collections import deque
 from datetime import datetime, timezone
@@ -15,12 +16,19 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app.core.state import EventLog, State, resume_from_crash
+from app.core.state import EventLog, State, load_latest_state, resume_from_crash
 from app.llm.client import LLMProvider, create_provider
 from app.tracer import AuditLogger, Tracer, export_plan_and_trace
 from app.validation.authority import RoleRegistry
 from app.validation.schema import AreaResult, PlanOutput, SecurityError
-from run import run_update
+from run import run_full, run_update
+
+
+class RunPackRequest(BaseModel):
+    """Payload for uploading a .txt message pack from the dashboard."""
+
+    pack_text: str = Field(..., min_length=1, max_length=50_000)
+    filename: str | None = None
 
 
 class UpdateRequest(BaseModel):
@@ -102,7 +110,7 @@ class ServerContext:
     """In-memory server state backed by EventLog and RoleRegistry."""
 
     def __init__(self) -> None:
-        self.state: State = resume_from_crash(Path("state.json"))
+        self.state: State = load_latest_state(Path("output")) or resume_from_crash(Path("state.json"))
         self.event_log: EventLog = EventLog(Path("state.json"))
         self.role_registry: RoleRegistry = RoleRegistry(Path("roles.json"))
         self.tracer: Tracer = Tracer()
@@ -187,10 +195,54 @@ async def create_role(payload: CreateRoleRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@app.post("/run")
+async def post_run(payload: RunPackRequest, request: Request) -> dict[str, Any]:
+    """Run the full 6-area pipeline from an uploaded .txt message pack."""
+    async with state_lock:
+        try:
+            with tempfile.NamedTemporaryFile("w", suffix=".txt", encoding="utf-8", delete=False) as tmp:
+                tmp.write(payload.pack_text)
+                tmp_path = Path(tmp.name)
+            try:
+                state_file = Path("state.json")
+                if state_file.exists():
+                    state_file.unlink()
+                ctx.tracer = Tracer()
+                ctx.event_log = EventLog(state_file)
+                plan, new_state = await asyncio.to_thread(
+                    run_full,
+                    tmp_path,
+                    ctx.get_provider(),
+                    state_file,
+                    Path("output"),
+                    ctx.tracer,
+                )
+            finally:
+                tmp_path.unlink(missing_ok=True)
+            ctx.state = new_state
+            ctx.latest_plan = plan
+            client_ip = request.client.host if request.client else None
+            ctx.audit_logger.log_event(
+                "dashboard_upload_run",
+                {"filename": payload.filename or "upload.txt"},
+                user_ip=client_ip,
+            )
+            await manager.broadcast({"type": "plan_update", "plan": plan.to_dict()})
+            return {"status": "ok", "plan": plan.to_dict()}
+        except (SecurityError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @app.post("/update")
 async def post_update(payload: UpdateRequest, request: Request) -> dict[str, Any]:
     """Serialize update requests via asyncio.Lock and broadcast result via WebSocket."""
     async with state_lock:
+        if not ctx.state.camps and not ctx.state.family_count:
+            persisted = load_latest_state(Path("output"))
+            if persisted is not None:
+                ctx.state = persisted
+        if not ctx.latest_plan.areas:
+            ctx.latest_plan = ctx._load_latest_plan()
         ctx.update_counter += 1
         update_id = f"update-{ctx.update_counter}"
         try:

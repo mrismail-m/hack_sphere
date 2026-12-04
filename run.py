@@ -14,7 +14,7 @@ from typing import Any
 
 from app.core.constraints import AREA_NAMES, Constraint
 from app.core.dependency_graph import check_cycles, get_affected_areas
-from app.core.state import Event, EventLog, State, resume_from_crash
+from app.core.state import Event, EventLog, State, resume_from_crash, save_latest_state
 from app.llm.client import CallBudget, LLMProvider, call_with_retry, create_provider
 from app.llm.mapper import UnmappedConstraint, try_map
 from app.llm.reader import create_reading_prompt, parse_reader_output
@@ -377,6 +377,7 @@ def run_full(
         timestamp=datetime.now(timezone.utc),
     )
     export_plan_and_trace(plan, output_dir=output_dir)
+    save_latest_state(state, output_dir=output_dir)
     return plan, state
 
 
@@ -404,7 +405,11 @@ def run_update(
 
     context = ""
     if state.latest_message_date:
-        context = f"Last dated message: {state.latest_message_date}. Resolve relative dates against it.\n"
+        context = (
+            f"Last dated message: {state.latest_message_date}. "
+            "Resolve relative dates against it. "
+            f"If the message has no explicit date, use {state.latest_message_date}.\n"
+        )
     prompt = create_reading_prompt(context + sanitized)
     model = getattr(llm, "model", "unknown")
     raw_output = call_with_retry(
@@ -447,6 +452,7 @@ def run_update(
         timestamp=datetime.now(timezone.utc),
     )
     export_plan_and_trace(plan, output_dir=output_dir)
+    save_latest_state(new_state, output_dir=output_dir)
     return plan, new_state
 
 

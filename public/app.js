@@ -79,6 +79,130 @@ function details(label, data) {
   return section;
 }
 
+function makeTable(headers, rows) {
+  const wrap = el("div", "table-scroll");
+  const table = el("table", "data-table");
+  const thead = el("thead");
+  const trHead = el("tr");
+  for (const h of headers) trHead.append(el("th", "", h));
+  thead.append(trHead);
+  const tbody = el("tbody");
+  for (const row of rows) {
+    const tr = el("tr");
+    for (const cell of row) {
+      const td = el("td");
+      if (cell instanceof Node) td.append(cell);
+      else td.textContent = String(cell ?? "—");
+      tr.append(td);
+    }
+    tbody.append(tr);
+  }
+  table.append(thead, tbody);
+  wrap.append(table);
+  return wrap;
+}
+
+function progressBar(used, total) {
+  const pct = total > 0 ? Math.min(100, Math.round((used / total) * 100)) : 0;
+  const track = el("div", "bar-track");
+  const fill = el("div", "bar-fill");
+  fill.style.width = pct + "%";
+  track.append(fill);
+  return track;
+}
+
+function renderAreaVisual(area, data) {
+  const alloc = data.allocations ?? {};
+  const frag = document.createDocumentFragment();
+
+  if (area === "shelter" && alloc.camps) {
+    const rows = Object.entries(alloc.camps).map(([name, c]) => {
+      const capCell = el("div");
+      capCell.append(el("span", "", `${c.people ?? 0} / ${c.capacity ?? 0}`), progressBar(c.people ?? 0, c.capacity ?? 0));
+      const accessPill = el("span", c.vehicle_accessible ? "pill accepted" : "pill unresolved", c.vehicle_accessible ? "Road Open" : "Pickup Only");
+      return [name, c.families ?? 0, capCell, `${c.women_and_children ?? 0} (70%)`, accessPill];
+    });
+    frag.append(makeTable(["Camp", "Families", "Occupancy", "Women & Children", "Access"], rows));
+    return frag;
+  }
+
+  if (area === "food" && Array.isArray(alloc.days)) {
+    const rows = alloc.days.map((d) => [
+      d.day,
+      `${d.funded_kg ?? 0} / ${d.required_kg ?? 0} kg`,
+      money(d.rate ?? 0),
+      money(d.cost ?? 0),
+      money(d.released ?? 0),
+    ]);
+    frag.append(makeTable(["Day", "Ration (Funded/Req)", "Rate/kg", "Day Cost", "Pool Released"], rows));
+    return frag;
+  }
+
+  if (area === "transport" && Array.isArray(alloc.trips)) {
+    const rows = alloc.trips.map((t) => [
+      t.camp,
+      t.vehicle,
+      el("span", t.kind === "cold_chain" ? "pill accepted" : "pill", t.kind === "cold_chain" ? "Cold Chain" : "Food"),
+      t.load_kg != null ? `${t.load_kg} / ${t.capacity_kg} kg` : `Max ${t.capacity_kg} kg`,
+      money(t.cost ?? 0),
+    ]);
+    frag.append(makeTable(["Camp", "Vehicle", "Cargo", "Load / Cap", "Cost"], rows));
+    return frag;
+  }
+
+  if (area === "medical") {
+    if (alloc.referrals && Object.keys(alloc.referrals).length) {
+      const refText = Object.entries(alloc.referrals)
+        .map(([from, to]) => `${from} → ${to.join(", ")}`)
+        .join(" | ");
+      const note = el("p", "muted", "Cold-chain referral: " + refText);
+      note.style.marginTop = "10px";
+      frag.append(note);
+    }
+    if (Array.isArray(alloc.doctor_rota)) {
+      const rows = alloc.doctor_rota.map((r) => [
+        r.day,
+        r.camp,
+        `${String(Math.floor(r.start)).padStart(2, "0")}:00 – ${String(Math.floor(r.end)).padStart(2, "0")}:00`,
+      ]);
+      frag.append(makeTable(["Day", "Camp", "Doctor Window"], rows));
+    }
+    return frag;
+  }
+
+  if (area === "budget" && alloc.pools) {
+    const grid = el("div", "pool-grid");
+    for (const [poolName, p] of Object.entries(alloc.pools)) {
+      const box = el("div", "pool-card");
+      box.append(
+        el("strong", "", title(poolName)),
+        el("p", "muted", `${money(p.spent ?? 0)} spent of ${money(p.released ?? 0)} released`),
+        progressBar(p.spent ?? 0, p.released ?? p.committed ?? 1),
+        el("p", "muted", `Balance: ${money(p.balance ?? 0)}`),
+      );
+      grid.append(box);
+    }
+    frag.append(grid);
+    return frag;
+  }
+
+  if (area === "shifts" && Array.isArray(alloc.shifts)) {
+    const rows = alloc.shifts.slice(0, 12).map((s) => [
+      s.day,
+      s.camp,
+      `${String(Math.floor(s.start)).padStart(2, "0")}:00–${String(Math.floor(s.end)).padStart(2, "0")}:00`,
+      `${(s.volunteers ?? []).length} / ${s.required ?? 4}`,
+    ]);
+    frag.append(makeTable(["Day", "Camp", "Shift", "Volunteers"], rows));
+    if (alloc.shifts.length > 12) {
+      frag.append(el("p", "muted", `Showing first 12 of ${alloc.shifts.length} shifts.`));
+    }
+    return frag;
+  }
+
+  return frag;
+}
+
 function areaMetric(area, data) {
   const alloc = data.allocations ?? {};
   switch (area) {
@@ -182,15 +306,13 @@ function render() {
         el("dt", "", "Area Cost"),
         el("dd", "", money(data.cost ?? 0)),
       );
-      card.append(summary);
+      card.append(summary, renderAreaVisual(area, data));
 
-      for (const [name, values] of Object.entries(data.allocations ?? {})) {
-        const source = data.provenance?.[name];
-        const detail = details(title(name), values);
-        if (source?.length) {
-          detail.append(el("p", "muted", "Source messages: " + source.map((id) => "#" + id).join(", ")));
-        }
-        card.append(retain(detail, area + "." + name));
+      const provenanceIds = [...new Set(Object.values(data.provenance ?? {}).flat())].sort((a, b) => a - b);
+      if (provenanceIds.length) {
+        const prov = el("p", "muted", "Source messages: " + provenanceIds.map((id) => "#" + id).join(", "));
+        prov.style.marginTop = "10px";
+        card.append(prov);
       }
 
       for (const [key, label] of [["shortfalls", "Shortfalls"], ["assumptions", "Assumptions"]]) {
@@ -198,6 +320,7 @@ function render() {
           card.append(retain(details(label, data[key].join("\n")), area + "." + key));
         }
       }
+      card.append(retain(details("Raw JSON", data.allocations ?? {}), area + ".raw"));
       return card;
     }),
   );
@@ -317,6 +440,31 @@ function connect() {
   });
 }
 
+let toastTimer = null;
+function notify(message, kind = "accepted") {
+  const toast = byId("toast");
+  if (!toast) return;
+  toast.textContent = message;
+  toast.className = "toast " + kind;
+  toast.hidden = false;
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toast.hidden = true; }, 7000);
+}
+
+function startElapsedTimer(targetEl, prefix) {
+  const started = performance.now();
+  const renderTick = () => {
+    const secs = ((performance.now() - started) / 1000).toFixed(1);
+    targetEl.textContent = `${prefix} ${secs}s`;
+  };
+  renderTick();
+  const id = setInterval(renderTick, 100);
+  return () => {
+    clearInterval(id);
+    return ((performance.now() - started) / 1000).toFixed(1);
+  };
+}
+
 byId("message-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const input = byId("message");
@@ -324,15 +472,49 @@ byId("message-form").addEventListener("submit", async (event) => {
   const submit = event.submitter;
   const status = byId("update-status");
   submit.disabled = true;
-  status.textContent = "Processing update…";
+
+  const prevAreas = JSON.parse(JSON.stringify(plan.areas ?? {}));
+  const prevRejLen = (plan.rejections ?? []).length;
+  const stopTimer = startElapsedTimer(status, "Processing update…");
+
   try {
     const payload = { message: input.value };
     if (byId("role").value) payload.role = byId("role").value;
-    receive(await request("/update", payload));
+    const res = await request("/update", payload);
+    const elapsed = stopTimer();
+    receive(res);
     input.value = "";
-    status.textContent = "Update processed.";
+
+    const newRejLen = (plan.rejections ?? []).length;
+    if (newRejLen > prevRejLen) {
+      const latestRej = plan.rejections[newRejLen - 1];
+      status.textContent = `Rejected in ${elapsed}s.`;
+      showTab("decisions");
+      byId("decision-list")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      notify(`Update rejected (${elapsed}s): ${latestRej.reason ?? latestRej.rule}`, "rejected");
+      return;
+    }
+
+    const changed = AREA_NAMES.filter(
+      (a) => JSON.stringify(prevAreas[a]) !== JSON.stringify(plan.areas?.[a]),
+    );
+    status.textContent = `Updated in ${elapsed}s.`;
+    showTab("plan");
+    if (changed.length) {
+      const targetCard = byId(changed[0]);
+      if (targetCard) {
+        targetCard.scrollIntoView({ behavior: "smooth", block: "center" });
+        targetCard.classList.add("updated-flash");
+        setTimeout(() => targetCard.classList.remove("updated-flash"), 3500);
+      }
+      notify(`Updated ${changed.map(title).join(", ")} in ${elapsed}s.`, "accepted");
+    } else {
+      notify(`Update processed in ${elapsed}s (no area figures changed).`, "accepted");
+    }
   } catch (error) {
-    status.textContent = error.message;
+    const elapsed = stopTimer();
+    status.textContent = `${error.message} (${elapsed}s)`;
+    notify(error.message, "rejected");
   } finally {
     submit.disabled = false;
   }
@@ -350,10 +532,8 @@ byId("role-form").addEventListener("submit", async (event) => {
   const input = byId("new-role");
   const name = input.value.trim();
   if (!name) return;
-  const checked = [...document.querySelectorAll("#role-areas input:checked")].map((c) => c.value);
-  const allowed_areas = checked.length ? checked : ["all"];
   try {
-    await request("/roles", { name, allowed_areas });
+    await request("/roles", { name, allowed_areas: ["all"] });
     await refreshRoles();
     byId("role").value = name;
     input.value = "";
@@ -363,9 +543,27 @@ byId("role-form").addEventListener("submit", async (event) => {
   }
 });
 
-byId("refresh-btn").addEventListener("click", () => {
-  request("/export?fmt=json").then(receive).catch(() => {});
-  refreshRoles().catch(() => {});
+byId("pack-upload").addEventListener("change", async (event) => {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  const label = byId("upload-label");
+  const status = byId("plan-status");
+  label.textContent = "Running pack…";
+  const stopTimer = startElapsedTimer(status, `Processing ${file.name}…`);
+  try {
+    const pack_text = await file.text();
+    receive(await request("/run", { pack_text, filename: file.name }));
+    const elapsed = stopTimer();
+    showTab("plan");
+    notify(`Loaded ${file.name} in ${elapsed}s.`, "accepted");
+  } catch (error) {
+    const elapsed = stopTimer();
+    status.textContent = `${error.message} (${elapsed}s)`;
+    notify(error.message, "rejected");
+  } finally {
+    label.textContent = "Upload .txt Pack";
+    event.target.value = "";
+  }
 });
 
 render();
